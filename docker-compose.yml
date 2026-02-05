@@ -1,86 +1,83 @@
+# n8n + PostgreSQL + Python Task Runner
+# For Zeabur deployment
+
+version: '3.8'
+
+name: n8n-stack
+
 services:
-  # --- 資料庫：儲存工作流與執行紀錄 ---
-  postgres:
-    image: postgres:16-alpine
-    container_name: n8n-postgres
-    restart: always
-    environment:
-      - POSTGRES_USER=n8n_user
-      - POSTGRES_PASSWORD=n8n_password # 建議之後修改為更強的密碼
-      - POSTGRES_DB=n8n_db
+
+  # Note for Zeabur:
+  # Zeabur will deploy 3 services based on this compose file.
+  # Ensure you are using the "Docker Compose" deployment type if not auto-detected.
+
+  db:
+    container_name: n8n-db
+    image: postgres:15-alpine
+    restart: unless-stopped
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: n8nuser
+      POSTGRES_PASSWORD: n8nuser
+      POSTGRES_DB: n8n
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U n8n_user -d n8n_db"]
+      test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
-  # --- 佇列伺服器：負責主程式與 Runner 間的任務派發 ---
-  redis:
-    image: redis:alpine
-    container_name: n8n-redis
-    restart: always
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-    volumes:
-      - n8n-redis-data:/data
-
-  # --- n8n 主程式：Web 介面與核心邏輯 ---
   n8n:
-    build: . # 指向當前目錄下的 Dockerfile 構建 Python 環境
-    container_name: n8n
+    container_name: n8n-app
+#    image: n8nio/n8n:2.6.3
+    build: .
     restart: always
     ports:
       - "5678:5678"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     volumes:
       - n8n-data:/home/node/.n8n
     environment:
-      - GENERIC_TIMEZONE=Asia/Taipei
-      - TZ=Asia/Taipei
+      # Database
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: db
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: n8nuser
+      DB_POSTGRESDB_PASSWORD: n8nuser
+      # General
+      GENERIC_TIMEZONE: Asia/Taipei
+      N8N_ENCRYPTION_KEY: n8nuser
+      N8N_HOST: 0.0.0.0
+      WEBHOOK_URL: 0.0.0.0:5678
+      N8N_SECURE_COOKIE: false
+      # Task Runner
+      N8N_RUNNERS_ENABLED: true
+      N8N_RUNNERS_MODE: external
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+      N8N_RUNNERS_AUTH_TOKEN: n8nuser
+      N8N_RUNNERS_STDLIB_ALLOW: "*"
+      N8N_RUNNERS_EXTERNAL_ALLOW: "*"
+    depends_on:
+      db:
+        condition: service_healthy
 
-      # 資料庫連接設定 (PostgreSQL)
-      - DB_TYPE=postgresdb
-      - DB_POSTGRESDB_HOST=postgres
-      - DB_POSTGRESDB_PORT=5432
-      - DB_POSTGRESDB_DATABASE=n8n_db
-      - DB_POSTGRESDB_USER=n8n_user
-      - DB_POSTGRESDB_PASSWORD=n8n_password
-
-      # 網路設定 (針對內網環境 172.119.111.132)
-      - N8N_SECURE_COOKIE=false             # 無 SSL 環境下必須設為 false 才能正常登入
-      - WEBHOOK_URL=http://172.119.111.132:5678/
-      - N8N_HOST=172.119.111.132
-      - N8N_PROTOCOL=http
-
-      # Task Runner 授權設定
-      - N8N_RUNNERS_ENABLED=true
-      - N8N_RUNNERS_MODE=external
-      - N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0
-      - N8N_RUNNERS_AUTH_TOKEN=YourSecretToken123 # 主從端必須一致
-      - N8N_NATIVE_PYTHON_RUNNER=true
-
-  # --- Task Runner：負責執行繁重的任務 (如 Python 腳本) ---
   task-runners:
-    image: n8nio/runners:latest
-    container_name: n8n-runners
+    container_name: n8n-python-runner
+    build:
+      context: ./task-runner
     restart: always
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+      N8N_RUNNERS_AUTH_TOKEN: n8nuser
+      N8N_RUNNERS_MAX_CONCURRENCY: 5
+      N8N_RUNNERS_STDLIB_ALLOW: "*"
+      N8N_RUNNERS_EXTERNAL_ALLOW: "*"
+    # Zeabur: Config is copied via Dockerfile, bind mount removed
+    # volumes:
+    #   - ./task-runner/n8n-task-runners.json:/etc/n8n-task-runners.json:ro
     depends_on:
       - n8n
-    environment:
-      - N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679
-      - N8N_RUNNERS_AUTH_TOKEN=YourSecretToken123 # 需與 n8n 主節點一致
-      - N8N_RUNNERS_AUTO_SHUTDOWN_TIMEOUT=0
 
 volumes:
-  n8n-data:
-  n8n-redis-data:
   postgres-data:
+  n8n-data:
