@@ -16,7 +16,7 @@ services:
     image: postgres:15-alpine
     restart: unless-stopped
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - ./postgres-data:/var/lib/postgresql/data
     environment:
       POSTGRES_USER: n8nuser
       POSTGRES_PASSWORD: n8nuser
